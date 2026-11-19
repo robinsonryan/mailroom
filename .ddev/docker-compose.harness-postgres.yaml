@@ -1,0 +1,47 @@
+# harness:test-parallel-launcher/v1
+#
+# Raises Postgres's max_connections for the parallel test launcher. Tracked on
+# purpose: DDEV's own .ddev/postgres/postgresql.conf is gitignored by
+# .ddev/.gitignore, so a change there lives on one machine only. A command-line
+# `-c` beats the config file, so this override wins whatever that file says.
+#
+# The first four arguments restate DDEV's own db command (DDEV v1.25.2:
+# config_file and hba_file); keep them, or Postgres starts without DDEV's
+# configuration. Recheck them after a DDEV upgrade with:
+#   ddev debug compose-config | sed -n '/^  db:/,/^  [a-z]/p' | grep -A6 'command:'
+#
+# Why 500: each worker holds `sessions_per_worker` sessions (tests/testing-databases.php),
+# and two or three gates (a main checkout plus worktrees) run at once. DDEV's
+# default of 100 was exhausted by one 8-worker app with several roles plus two
+# worktree gates ("remaining connection slots are reserved for roles with the
+# SUPERUSER attribute"). `php bin/test` refuses to start when SHOW
+# max_connections is below workers x sessions_per_worker.
+#
+# Apply ONCE by recreating the db container: a compose `command` is fixed at
+# container creation, so `docker restart ddev-<project>-db` keeps the old one
+# (verified: still 100 after it; 500 after `ddev restart`). Run `ddev restart`
+# when no other session is running ddev commands in this project — concurrent
+# starts collide on container names. After that, plain restarts keep it.
+#
+# The web environment block is the worker fallback: a gate holding a slot of
+# the machine's `gates` pool exports its worker budget into `ddev exec`
+# (HARNESS_WORKERS and the runner variables, docs/spec/gate-admission.md); a
+# run inside the container that no gate sized — `ddev quality`, a shell — gets
+# these fixed 4 instead of one worker per CPU. Like `command`, a compose
+# `environment` is fixed at container creation: it too needs the `ddev restart`.
+services:
+  db:
+    command:
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+      - -c
+      - max_connections=500
+  web:
+    environment:
+      - HARNESS_WORKERS=4
+      - TEST_PROCESSES=4
+      - VITEST_MAX_WORKERS=4
+      - VITEST_MAX_THREADS=4
+      - VITEST_MAX_FORKS=4
