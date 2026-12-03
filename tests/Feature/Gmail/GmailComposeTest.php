@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Http;
+use RobinsonRyan\Mailroom\Data\OutgoingAttachment;
 use RobinsonRyan\Mailroom\Data\OutgoingMessage;
 use RobinsonRyan\Mailroom\Exceptions\MessageNotFound;
 use RobinsonRyan\Mailroom\Tests\Feature\Gmail\GmailApi;
@@ -158,6 +159,57 @@ it('sends multipart/alternative when html is present', function (): void {
         ->and(strtolower($htmlHeaders['content-type']))->toBe('text/html; charset=utf-8')
         ->and($htmlHeaders['content-transfer-encoding'])->toBe('quoted-printable')
         ->and(quoted_printable_decode(rtrim($html)))->toBe('<p>Html — body</p>');
+});
+
+it('sends attachments as base64 parts named for their files', function (): void {
+    GmailApi::fake(['messages/send' => Http::response($this->sent)]);
+    $pdf = "%PDF-1.4\n% Zoë's estimate\n%%EOF";
+
+    $this->provider->send($this->mailbox, new OutgoingMessage(['a@vendor.example'], 'Estimate', 'Attached.', attachments: [
+        new OutgoingAttachment('Estimate-50012.pdf', 'application/pdf', $pdf),
+        new OutgoingAttachment('notes.txt', 'text/plain', 'Line one'),
+    ]));
+
+    [$headers, $body] = GmailApi::split(GmailApi::decodeRaw(GmailApi::requests(GmailApi::BASE.'messages/send')[0]['raw']));
+    preg_match('/^multipart\/mixed; boundary="?([^";]+)"?$/', $headers['content-type'], $match);
+    $parts = array_slice(explode("--{$match[1]}", $body), 1, 3);
+
+    [$textHeaders, $text] = GmailApi::split(ltrim($parts[0]));
+    [$pdfHeaders, $pdfBody] = GmailApi::split(ltrim($parts[1]));
+    [$notesHeaders, $notesBody] = GmailApi::split(ltrim($parts[2]));
+
+    expect(strtolower($textHeaders['content-type']))->toBe('text/plain; charset=utf-8')
+        ->and(quoted_printable_decode(rtrim($text)))->toBe('Attached.')
+        ->and($pdfHeaders['content-type'])->toBe('application/pdf; name=Estimate-50012.pdf')
+        ->and($pdfHeaders['content-transfer-encoding'])->toBe('base64')
+        ->and($pdfHeaders['content-disposition'])->toBe('attachment; name=Estimate-50012.pdf; filename=Estimate-50012.pdf')
+        ->and(base64_decode($pdfBody, true))->toBe($pdf)
+        ->and($notesHeaders['content-type'])->toBe('text/plain; name=notes.txt')
+        ->and(base64_decode($notesBody, true))->toBe('Line one');
+});
+
+it('sends from the mailbox under a display name, encoded when not ASCII', function (string $name, string $expected): void {
+    GmailApi::fake(['messages/send' => Http::response($this->sent)]);
+
+    $this->provider->send($this->mailbox, new OutgoingMessage(['a@vendor.example'], 'Hi', 'Body', fromName: $name));
+
+    [$headers] = GmailApi::split(GmailApi::decodeRaw(GmailApi::requests(GmailApi::BASE.'messages/send')[0]['raw']));
+
+    expect(mb_check_encoding($headers['from'], 'ASCII'))->toBeTrue()
+        ->and(iconv_mime_decode($headers['from'], 0, 'UTF-8'))->toBe($expected);
+})->with([
+    'plain' => ['Shop Front Desk', 'Shop Front Desk <info@example.com>'],
+    'accented' => ['Zoë\'s Garage', 'Zoë\'s Garage <info@example.com>'],
+]);
+
+it('cannot have a header injected through the display name', function (): void {
+    GmailApi::fake(['messages/send' => Http::response($this->sent)]);
+
+    $this->provider->send($this->mailbox, new OutgoingMessage(['a@vendor.example'], 'Hi', 'Body', fromName: "Shop\r\nBcc: evil@attacker.example"));
+
+    [$headers] = GmailApi::split(GmailApi::decodeRaw(GmailApi::requests(GmailApi::BASE.'messages/send')[0]['raw']));
+
+    expect($headers)->not->toHaveKey('bcc');
 });
 
 it('drafts through the drafts endpoint and returns the draft id', function (): void {

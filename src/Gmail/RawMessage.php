@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RobinsonRyan\Mailroom\Gmail;
 
 use RobinsonRyan\Mailroom\Data\OutgoingMessage;
+use Symfony\Component\Mime\Address;
 use Symfony\Component\Mime\Email;
 
 /**
@@ -19,12 +20,16 @@ final class RawMessage
     public static function render(string $from, OutgoingMessage $message, ?string $inReplyTo = null, ?string $references = null): string
     {
         $email = (new Email)
-            ->from($from)
+            ->from(new Address($from, (string) $message->fromName))
             ->to(...$message->to)
             ->cc(...$message->cc)
             ->subject($message->subject)
             ->text($message->text)
             ->html($message->html);
+
+        foreach ($message->attachments as $attachment) {
+            $email->attach($attachment->bytes, $attachment->filename, $attachment->mime);
+        }
 
         // Text headers, not id headers: those refuse any Message-ID that is not
         // strictly RFC-shaped, and a reply must not fail over someone else's.

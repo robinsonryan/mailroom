@@ -7,6 +7,13 @@ Behavior changes land here in the commit that makes them, not at tag time.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-03
+
+### Added
+- `OutgoingMessage` carries attachments (`OutgoingAttachment`: filename, MIME type, bytes) and
+  an optional `fromName`; the Gmail adapter sends and drafts them as `multipart/mixed` with
+  base64 parts, from `fromName <mailbox address>`.
+
 ## [0.3.2] - 2026-10-31
 
 ### Changed
