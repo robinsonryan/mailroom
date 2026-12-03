@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace RobinsonRyan\Mailroom\Testing;
 
 use Carbon\CarbonImmutable;
+use Closure;
+use PHPUnit\Framework\Assert;
 use RobinsonRyan\Mailroom\Contracts\MailProvider;
 use RobinsonRyan\Mailroom\Data\Attachment;
 use RobinsonRyan\Mailroom\Data\HistoryChange;
@@ -20,6 +22,7 @@ use RobinsonRyan\Mailroom\Exceptions\MessageNotFound;
 use RobinsonRyan\Mailroom\Models\Mailbox;
 use RobinsonRyan\Mailroom\ProviderRegistry;
 use RobinsonRyan\Mailroom\Support\HtmlText;
+use Throwable;
 
 /**
  * An in-memory mail system for consumers' tests. Behaves like Gmail where it
@@ -31,6 +34,9 @@ use RobinsonRyan\Mailroom\Support\HtmlText;
  *     $id = $fake->deliver('info@x.com', from: 'Vendor <a@v.com>', subject: 'Invoice 1',
  *         attachments: [['name' => 'inv.pdf', 'mime' => 'application/pdf', 'bytes' => '%PDF']]);
  *     $fake->personLabels('info@x.com', $id, add: ['Invoices/Invoice']);
+ *
+ * Nothing it is asked to send leaves the process: sends are recorded in $sent
+ * and checked with assertSent(), assertSentCount() and assertNothingSent().
  */
 final class FakeProvider implements MailProvider
 {
@@ -51,6 +57,8 @@ final class FakeProvider implements MailProvider
 
     /** @var array<string, bool> */
     private array $disconnected = [];
+
+    private ?Throwable $sendFailure = null;
 
     /** @var list<array{mailbox: string, message: OutgoingMessage}> */
     public array $sent = [];
@@ -130,6 +138,44 @@ final class FakeProvider implements MailProvider
     public function disconnect(string $mailbox): void
     {
         $this->disconnected[strtolower($mailbox)] = true;
+    }
+
+    /** Refuse every send from now on with $failure, as the provider would; nothing is recorded. */
+    public function failSendsWith(Throwable $failure): self
+    {
+        $this->sendFailure = $failure;
+
+        return $this;
+    }
+
+    /** Accept sends again after failSendsWith(). */
+    public function recover(): self
+    {
+        $this->sendFailure = null;
+
+        return $this;
+    }
+
+    /**
+     * At least one sent message passes $matches (any message, without one).
+     *
+     * @param  (Closure(OutgoingMessage, string): bool)|null  $matches  receives the message and the sending mailbox's address
+     */
+    public function assertSent(?Closure $matches = null): void
+    {
+        $found = array_filter($this->sent, fn (array $send): bool => ! $matches instanceof Closure || $matches($send['message'], $send['mailbox']));
+
+        Assert::assertNotEmpty($found, $this->sent === [] ? 'Nothing was sent.' : 'No sent message matched.');
+    }
+
+    public function assertSentCount(int $count): void
+    {
+        Assert::assertCount($count, $this->sent, 'Sent '.count($this->sent)." messages, not {$count}.");
+    }
+
+    public function assertNothingSent(): void
+    {
+        Assert::assertSame([], $this->sent, 'Sent '.count($this->sent).' messages when none was expected.');
     }
 
     /** @return list<string> */
@@ -286,6 +332,11 @@ final class FakeProvider implements MailProvider
     {
         $this->guard($mailbox);
         $this->assertRepliable($mailbox, $message);
+
+        if ($this->sendFailure instanceof Throwable) {
+            throw $this->sendFailure;
+        }
+
         $this->sent[] = ['mailbox' => $mailbox->address, 'message' => $message];
 
         return 's'.(++$this->cursor);

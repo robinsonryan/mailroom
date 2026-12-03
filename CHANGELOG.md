@@ -13,6 +13,9 @@ Behavior changes land here in the commit that makes them, not at tag time.
 - `OutgoingMessage` carries attachments (`OutgoingAttachment`: filename, MIME type, bytes) and
   an optional `fromName`; the Gmail adapter sends and drafts them as `multipart/mixed` with
   base64 parts, from `fromName <mailbox address>`.
+- `FakeProvider` checks what was sent — `assertSent()`, `assertSentCount()`,
+  `assertNothingSent()` — and refuses sends on request with `failSendsWith()` until
+  `recover()`.
 
 ## [0.3.2] - 2026-10-31
 
