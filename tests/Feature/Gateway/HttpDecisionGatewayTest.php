@@ -75,7 +75,7 @@ it('turns an error status into GatewayUnavailable', function (): void {
 })->throws(GatewayUnavailable::class);
 
 it('turns a timeout into GatewayUnavailable', function (): void {
-    Http::fake(fn () => throw new ConnectionException('Operation timed out'));
+    Http::fake(fn (): never => throw new ConnectionException('Operation timed out'));
 
     $this->gateway->ask($this->set, 'state', 'mail:info@example.com:m1');
 })->throws(GatewayUnavailable::class);
