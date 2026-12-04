@@ -150,7 +150,7 @@ it('treats a redirect as a failure rather than following it', function (): void 
 
 it('treats an unreachable receiver as a failure', function (): void {
     Queue::fake();
-    Http::fake(fn () => throw new ConnectionException('Could not resolve host'));
+    Http::fake(fn (): never => throw new ConnectionException('Could not resolve host'));
     $delivery = pendingDelivery();
 
     app()->call([new DeliverWebhook($delivery->id), 'handle']);
